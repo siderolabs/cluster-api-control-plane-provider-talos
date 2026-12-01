@@ -229,3 +229,11 @@ See `config/samples` for complete examples.
 
 Note that specifying the full config above removes the ability for our control plane provider to generate a talosconfig for use.
 As such, you should keep track of the talosconfig that's generated when running `talosctl config generate`.
+
+#### Machine taints
+
+`machineTemplate.spec.taints` (on the `TalosControlPlane`, the `TalosControlPlaneTemplate`, or `ClusterClass.spec.controlPlane.taints` for managed topology) lists the node taints Cluster API manages on the control plane nodes.
+The taints are applied in place, without a rollout, to every control plane Machine, including the ones being deleted.
+Taints set on a Machine by hand are kept.
+To unblock the deletion of a single unreachable control plane node, e.g. with `node.kubernetes.io/out-of-service`, taint its Machine (or Node) directly rather than the `TalosControlPlane`: a taint on the `TalosControlPlane` reaches every control plane node.
+Like in Cluster API, this is an alpha feature behind the `MachineTaintPropagation` feature gate, which is disabled by default: enable it in both Cluster API and this provider, e.g. by setting `EXP_MACHINE_TAINT_PROPAGATION=true` before `clusterctl init`.

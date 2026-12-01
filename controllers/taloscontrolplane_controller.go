@@ -6,6 +6,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -25,6 +26,7 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -395,7 +397,7 @@ func (r *TalosControlPlaneReconciler) reconcile(ctx context.Context, cluster *cl
 // Only the Machines the TalosControlPlane controls are applied: the apply sets the TalosControlPlane as their
 // controller, which would adopt a Machine without one, and fail for a Machine with another one.
 //
-// A Machine that is being deleted is skipped: it only gets the deletion timeouts, see syncDeletingMachines.
+// A Machine that is being deleted is skipped: it only gets the deletion timeouts and taints, see syncDeletingMachines.
 func (r *TalosControlPlaneReconciler) reconcileMachineTemplateState(ctx context.Context, cluster *clusterv1.Cluster, tcp *controlplanev1.TalosControlPlane, machines *clusterv1.MachineList) error {
 	for i := range machines.Items {
 		machine := &machines.Items[i]
@@ -419,8 +421,8 @@ func (r *TalosControlPlaneReconciler) reconcileMachineTemplateState(ctx context.
 	return nil
 }
 
-// syncDeletingMachines propagates the deletion timeouts of the TalosControlPlane to the Machines it controls that are
-// being deleted, see syncDeletingMachine. A Machine that fails to sync doesn't stop the others: the errors are
+// syncDeletingMachines propagates the deletion timeouts and the taints of the TalosControlPlane to the Machines it
+// controls that are being deleted, see syncDeletingMachine. A Machine that fails to sync doesn't stop the others: the errors are
 // aggregated.
 func (r *TalosControlPlaneReconciler) syncDeletingMachines(ctx context.Context, tcp *controlplanev1.TalosControlPlane, machines *clusterv1.MachineList) error {
 	var errs []error
@@ -439,15 +441,20 @@ func (r *TalosControlPlaneReconciler) syncDeletingMachines(ctx context.Context, 
 	return kerrors.NewAggregate(errs)
 }
 
-// syncDeletingMachine propagates the deletion timeouts of the TalosControlPlane to a Machine that is being deleted,
-// the way KubeadmControlPlane does: the timeouts are the only fields that still matter for such a Machine, and
-// setting them on the TalosControlPlane lets a drain blocked by a PodDisruptionBudget, or a volume detach or Node
-// deletion that never completes, end without patching the Machine by hand.
+// syncDeletingMachine propagates the deletion timeouts and the taints of the TalosControlPlane to a Machine that is
+// being deleted, the way KubeadmControlPlane does: they are the only fields that still matter for such a Machine.
+// Setting the timeouts on the TalosControlPlane lets a drain blocked by a PodDisruptionBudget, or a volume detach or
+// Node deletion that never completes, end without patching the Machine by hand.
 //
 // Only the timeouts the TalosControlPlane sets are propagated: an unset one leaves the Machine as it is, so that a
-// timeout set on the Machine by hand, or defaulted by the Machine webhook, is kept. The Machine is patched rather
-// than applied, so that the apply does not take over the other fields of a Machine that is going away. The Machine
-// is only updated in memory once the patch succeeds.
+// timeout set on the Machine by hand, or defaulted by the Machine webhook, is kept. Likewise, only the taints the
+// controller manages are synced, see syncTaints: a taint set on the Machine by hand, e.g.
+// node.kubernetes.io/out-of-service to detach the volumes of an unreachable Node by force, is kept. The taints the
+// controller propagated are removed when the MachineTaintPropagation feature gate is disabled, like the apply of
+// reconcileMachineTemplateState does: the Machine webhook of Cluster API rejects every update of a Machine that has
+// taints then, which would block the deletion of the Machine. The Machine is patched rather than applied, so that the
+// apply does not take over the other fields of a Machine that is going away. The Machine is only updated in memory
+// once the patch succeeds.
 func (r *TalosControlPlaneReconciler) syncDeletingMachine(ctx context.Context, tcp *controlplanev1.TalosControlPlane, machine *clusterv1.Machine) error {
 	desired := tcp.Spec.MachineTemplate.Spec.Deletion
 	patched := machine.DeepCopy()
@@ -455,6 +462,13 @@ func (r *TalosControlPlaneReconciler) syncDeletingMachine(ctx context.Context, t
 	changed := syncTimeout(&patched.Spec.Deletion.NodeDrainTimeoutSeconds, desired.NodeDrainTimeoutSeconds)
 	changed = syncTimeout(&patched.Spec.Deletion.NodeVolumeDetachTimeoutSeconds, desired.NodeVolumeDetachTimeoutSeconds) || changed
 	changed = syncTimeout(&patched.Spec.Deletion.NodeDeletionTimeoutSeconds, desired.NodeDeletionTimeoutSeconds) || changed
+
+	taintsChanged, err := syncTaints(patched, desiredMachineTaints(tcp), r.classicManager)
+	if err != nil {
+		return errors.Wrapf(err, "failed to sync the taints of deleting machine %s", machine.Name)
+	}
+
+	changed = taintsChanged || changed
 
 	if !changed {
 		return nil
@@ -465,12 +479,110 @@ func (r *TalosControlPlaneReconciler) syncDeletingMachine(ctx context.Context, t
 			return nil
 		}
 
-		return errors.Wrapf(err, "failed to sync the deletion timeouts of deleting machine %s", machine.Name)
+		return errors.Wrapf(err, "failed to sync the deletion timeouts and taints of deleting machine %s", machine.Name)
 	}
 
 	*machine = *patched
 
 	return nil
+}
+
+// machineTaintKey identifies a taint of a Machine: the taints are a list map keyed by key and effect.
+type machineTaintKey struct {
+	Key    string `json:"key"`
+	Effect string `json:"effect"`
+}
+
+// syncTaints sets the desired taints on the Machine and removes the other taints the controller manages, see
+// managedMachineTaints, and reports whether it changed them. The taints set by others are kept, the way the apply of
+// reconcileMachineTemplateState keeps them, unless a desired taint has the same key and effect.
+func syncTaints(machine *clusterv1.Machine, desired []clusterv1.MachineTaint, classicManager string) (bool, error) {
+	managed, err := managedMachineTaints(machine, classicManager)
+	if err != nil {
+		return false, err
+	}
+
+	desiredByKey := make(map[machineTaintKey]clusterv1.MachineTaint, len(desired))
+	for _, taint := range desired {
+		desiredByKey[machineTaintKey{Key: taint.Key, Effect: string(taint.Effect)}] = taint
+	}
+
+	synced := make([]clusterv1.MachineTaint, 0, len(machine.Spec.Taints)+len(desired))
+
+	for _, taint := range machine.Spec.Taints {
+		key := machineTaintKey{Key: taint.Key, Effect: string(taint.Effect)}
+
+		if desiredTaint, ok := desiredByKey[key]; ok {
+			synced = append(synced, desiredTaint)
+			delete(desiredByKey, key)
+
+			continue
+		}
+
+		if _, ok := managed[key]; !ok {
+			synced = append(synced, taint)
+		}
+	}
+
+	for _, taint := range desired {
+		if _, ok := desiredByKey[machineTaintKey{Key: taint.Key, Effect: string(taint.Effect)}]; ok {
+			synced = append(synced, taint)
+		}
+	}
+
+	if len(synced) == 0 {
+		synced = nil
+	}
+
+	if len(machine.Spec.Taints) == 0 && len(synced) == 0 || apiequality.Semantic.DeepEqual(machine.Spec.Taints, synced) {
+		return false, nil
+	}
+
+	machine.Spec.Taints = synced
+
+	return true, nil
+}
+
+// managedMachineTaints returns the taints of the Machine the controller manages: those owned by its apply field
+// manager, which reconcileMachineTemplateState applied before the Machine was deleted, and those owned by its classic
+// field manager, which syncDeletingMachine patched since.
+func managedMachineTaints(machine *clusterv1.Machine, classicManager string) (map[machineTaintKey]struct{}, error) {
+	managed := map[machineTaintKey]struct{}{}
+
+	for _, managedField := range machine.GetManagedFields() {
+		switch {
+		case managedField.Subresource != "":
+			continue
+		case managedField.Manager == tcpManagerName && managedField.Operation == metav1.ManagedFieldsOperationApply:
+		case managedField.Manager == classicManager && managedField.Operation == metav1.ManagedFieldsOperationUpdate:
+		default:
+			continue
+		}
+
+		fields := map[string]any{}
+		if err := json.Unmarshal(managedField.FieldsV1.GetRawBytes(), &fields); err != nil {
+			return nil, errors.Wrap(err, "failed to unmarshal the managed fields")
+		}
+
+		spec, _ := fields["f:spec"].(map[string]any)
+		taints, _ := spec["f:taints"].(map[string]any)
+
+		for field := range taints {
+			encodedKey, ok := strings.CutPrefix(field, "k:")
+			if !ok {
+				continue
+			}
+
+			var key machineTaintKey
+			if err := json.Unmarshal([]byte(encodedKey), &key); err != nil {
+				return nil, errors.Wrapf(err, "failed to unmarshal the managed taint %s", encodedKey)
+			}
+
+			managed[key] = struct{}{}
+		}
+	}
+
+	return managed, nil
 }
 
 // syncTimeout sets the timeout to the desired one if that is set and differs, and reports whether it changed it.
@@ -605,8 +717,8 @@ func (r *TalosControlPlaneReconciler) reconcileDelete(ctx context.Context, clust
 		return ctrl.Result{}, nil
 	}
 
-	// The Machines already being deleted still get the deletion timeouts, so that setting them on the
-	// TalosControlPlane ends a drain that blocks the teardown. A failure doesn't stop the other Machines from being
+	// The Machines already being deleted still get the deletion timeouts and taints, so that setting the timeouts on
+	// the TalosControlPlane ends a drain that blocks the teardown. A failure doesn't stop the other Machines from being
 	// deleted.
 	syncErr := r.syncDeletingMachines(ctx, tcp, &ownedMachines)
 

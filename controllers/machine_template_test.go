@@ -6,18 +6,26 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/go-logr/logr/testr"
+	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilcache "k8s.io/apimachinery/pkg/util/cache"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/feature"
 	"sigs.k8s.io/cluster-api/util/labels/format"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -770,5 +778,320 @@ func TestReconcileDeleteSyncsDeletionTimeouts(t *testing.T) {
 
 	if other.DeletionTimestamp.IsZero() {
 		t.Fatal("expected the other machine to be deleted")
+	}
+}
+
+// TestReconcileMachineTemplateStatePropagatesTaints checks that the taints of the machine template are applied to
+// the Machines in place, like KubeadmControlPlane does, that the taints removed from it are removed from them, and
+// that no taints are applied while the MachineTaintPropagation feature gate is disabled, as the Machine webhook of
+// Cluster API would reject the Machine then.
+//
+// It is not parallel, as it sets the feature gate.
+func TestReconcileMachineTemplateStatePropagatesTaints(t *testing.T) {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	utilruntime.Must(clusterv1.AddToScheme(scheme))
+	utilruntime.Must(controlplanev1.AddToScheme(scheme))
+
+	cluster := &clusterv1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "workload-cluster",
+			Namespace: "default",
+		},
+	}
+
+	tcp := &controlplanev1.TalosControlPlane{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "talos-control-plane",
+			Namespace: "default",
+			UID:       "tcp-uid",
+		},
+	}
+
+	machine := computeDesiredMachine(tcp, cluster, nil)
+	machine.Name = "cp-0"
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithReturnManagedFields().Build()
+
+	if err := fakeClient.Create(context.Background(), machine, client.FieldOwner("manager")); err != nil {
+		t.Fatalf("failed to create machine: %v", err)
+	}
+
+	reconciler := &TalosControlPlaneReconciler{
+		Client:         fakeClient,
+		classicManager: "manager",
+	}
+
+	sync := func() []clusterv1.MachineTaint {
+		t.Helper()
+
+		machines := &clusterv1.MachineList{}
+		if err := fakeClient.List(context.Background(), machines); err != nil {
+			t.Fatalf("failed to list machines: %v", err)
+		}
+
+		if err := reconciler.reconcileMachineTemplateState(context.Background(), cluster, tcp, machines); err != nil {
+			t.Fatalf("reconcileMachineTemplateState failed: %v", err)
+		}
+
+		persisted := &clusterv1.Machine{}
+		if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(machine), persisted); err != nil {
+			t.Fatalf("failed to get reconciled machine: %v", err)
+		}
+
+		return persisted.Spec.Taints
+	}
+
+	dedicated := clusterv1.MachineTaint{
+		Key:         "example.siderolabs.dev/dedicated",
+		Value:       "control-plane",
+		Effect:      corev1.TaintEffectNoSchedule,
+		Propagation: clusterv1.MachineTaintPropagationAlways,
+	}
+
+	featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, true)
+
+	tcp.Spec.MachineTemplate.Spec.Taints = []clusterv1.MachineTaint{dedicated}
+
+	if taints := sync(); !reflect.DeepEqual(taints, []clusterv1.MachineTaint{dedicated}) {
+		t.Fatalf("expected the taint to be propagated, got %v", taints)
+	}
+
+	dedicated.Value = "etcd"
+	tcp.Spec.MachineTemplate.Spec.Taints = []clusterv1.MachineTaint{dedicated}
+
+	if taints := sync(); !reflect.DeepEqual(taints, []clusterv1.MachineTaint{dedicated}) {
+		t.Fatalf("expected the changed taint to be propagated, got %v", taints)
+	}
+
+	tcp.Spec.MachineTemplate.Spec.Taints = nil
+
+	if taints := sync(); len(taints) != 0 {
+		t.Fatalf("expected the taint removed from the machine template to be removed, got %v", taints)
+	}
+
+	tcp.Spec.MachineTemplate.Spec.Taints = []clusterv1.MachineTaint{dedicated}
+
+	if taints := sync(); !reflect.DeepEqual(taints, []clusterv1.MachineTaint{dedicated}) {
+		t.Fatalf("expected the taint to be propagated again, got %v", taints)
+	}
+
+	// Taints stored while the feature gate was enabled are dropped from the Machines once it is disabled.
+	featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, false)
+
+	if taints := sync(); len(taints) != 0 {
+		t.Fatalf("expected no taints to be applied with the feature gate disabled, got %v", taints)
+	}
+}
+
+// TestSyncDeletingMachinesSyncsTaints checks that the taints of the TalosControlPlane reach a Machine that is already
+// being deleted, like KubeadmControlPlane does, next to the taint applied before it was deleted, and that a Machine
+// already in sync is not patched again. The removal of the taints is covered by TestSyncTaintsKeepsTaintsSetByOthers:
+// it depends on the managed fields of each taint, while the fake client, without the schema of the Machine, records
+// the taints as a whole.
+//
+// It is not parallel, as it sets the feature gate.
+func TestSyncDeletingMachinesSyncsTaints(t *testing.T) {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	utilruntime.Must(clusterv1.AddToScheme(scheme))
+	utilruntime.Must(controlplanev1.AddToScheme(scheme))
+
+	// The Machine is deleted once the taint was applied to it, see below.
+	tcp, objects := deletionTimeoutTestObjects([]string{"cp-0"}, nil)
+
+	patches := 0
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithReturnManagedFields().WithInterceptorFuncs(interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			patches++
+
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	}).Build()
+
+	reconciler := &TalosControlPlaneReconciler{Client: fakeClient, classicManager: "manager"}
+
+	get := func() *clusterv1.Machine {
+		t.Helper()
+
+		persisted := &clusterv1.Machine{}
+		if err := fakeClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "cp-0"}, persisted); err != nil {
+			t.Fatalf("failed to get cp-0: %v", err)
+		}
+
+		return persisted
+	}
+
+	expectTaints := func(step string, expectedPatches int, expected ...clusterv1.MachineTaint) {
+		t.Helper()
+
+		machines := &clusterv1.MachineList{}
+		if err := fakeClient.List(context.Background(), machines); err != nil {
+			t.Fatalf("failed to list machines: %v", err)
+		}
+
+		patches = 0
+
+		if err := reconciler.syncDeletingMachines(context.Background(), tcp, machines); err != nil {
+			t.Fatalf("%s: syncDeletingMachines failed: %v", step, err)
+		}
+
+		if taints := get().Spec.Taints; !apiequality.Semantic.DeepEqual(taints, expected) || patches != expectedPatches {
+			t.Fatalf("%s: expected taints %v with %d patches, got %v with %d patches", step, expected, expectedPatches, taints, patches)
+		}
+	}
+
+	dedicated := clusterv1.MachineTaint{
+		Key:         "example.com/dedicated",
+		Value:       "control-plane",
+		Effect:      corev1.TaintEffectNoSchedule,
+		Propagation: clusterv1.MachineTaintPropagationAlways,
+	}
+
+	featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, true)
+
+	// The taint applied by reconcileMachineTemplateState before the Machine was deleted.
+	applied := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": clusterv1.GroupVersion.String(),
+		"kind":       "Machine",
+		"metadata":   map[string]any{"name": "cp-0", "namespace": "default"},
+		"spec": map[string]any{
+			"taints": []any{map[string]any{
+				"key":         dedicated.Key,
+				"value":       dedicated.Value,
+				"effect":      string(dedicated.Effect),
+				"propagation": string(dedicated.Propagation),
+			}},
+		},
+	}}
+
+	if err := fakeClient.Apply(context.Background(), client.ApplyConfigurationFromUnstructured(applied), client.FieldOwner(tcpManagerName), client.ForceOwnership); err != nil {
+		t.Fatalf("failed to apply the taint: %v", err)
+	}
+
+	// The finalizer keeps the Machine, being deleted.
+	if err := fakeClient.Delete(context.Background(), get()); err != nil {
+		t.Fatalf("failed to delete cp-0: %v", err)
+	}
+
+	if get().DeletionTimestamp.IsZero() {
+		t.Fatal("expected cp-0 to be kept by its finalizer")
+	}
+
+	tcp.Spec.MachineTemplate.Spec.Taints = []clusterv1.MachineTaint{dedicated}
+
+	// Only the drain timeout is patched: the taint is already in sync.
+	expectTaints("initial sync", 1, dedicated)
+	expectTaints("in sync", 0, dedicated)
+
+	noExecute := clusterv1.MachineTaint{
+		Key:         "example.com/evacuate",
+		Value:       "true",
+		Effect:      corev1.TaintEffectNoExecute,
+		Propagation: clusterv1.MachineTaintPropagationAlways,
+	}
+
+	tcp.Spec.MachineTemplate.Spec.Taints = []clusterv1.MachineTaint{noExecute, dedicated}
+
+	expectTaints("taint added to the TalosControlPlane", 1, dedicated, noExecute)
+	expectTaints("in sync after the taint was added", 0, dedicated, noExecute)
+}
+
+// TestSyncTaintsKeepsTaintsSetByOthers checks that syncTaints only removes the taints the controller manages, as
+// recorded per taint in the managed fields by the API server: the ones its apply field manager applied, and the ones
+// its classic field manager patched. They are all removed when none are desired, which syncDeletingMachine does when
+// the MachineTaintPropagation feature gate is disabled. A taint set by hand, e.g. node.kubernetes.io/out-of-service on
+// a deleting Machine, is kept, and a desired taint with the same key and effect as an existing one replaces it in place.
+func TestSyncTaintsKeepsTaintsSetByOthers(t *testing.T) {
+	t.Parallel()
+
+	taint := func(key, value string, effect corev1.TaintEffect) clusterv1.MachineTaint {
+		return clusterv1.MachineTaint{Key: key, Value: value, Effect: effect, Propagation: clusterv1.MachineTaintPropagationAlways}
+	}
+
+	applied := taint("example.com/applied", "a", corev1.TaintEffectNoSchedule)
+	patched := taint("example.com/patched", "b", corev1.TaintEffectNoSchedule)
+	manual := taint("node.kubernetes.io/out-of-service", "nodeshutdown", corev1.TaintEffectNoExecute)
+	status := taint("example.com/status", "c", corev1.TaintEffectNoSchedule)
+
+	managedField := func(manager string, operation metav1.ManagedFieldsOperationType, subresource string, taints ...clusterv1.MachineTaint) metav1.ManagedFieldsEntry {
+		owned := map[string]any{}
+		for _, taint := range taints {
+			owned[fmt.Sprintf(`k:{"effect":%q,"key":%q}`, taint.Effect, taint.Key)] = map[string]any{".": map[string]any{}, "f:value": map[string]any{}}
+		}
+
+		raw, err := json.Marshal(map[string]any{"f:spec": map[string]any{"f:taints": owned}})
+		if err != nil {
+			t.Fatalf("failed to marshal the managed fields: %v", err)
+		}
+
+		return metav1.ManagedFieldsEntry{
+			Manager:     manager,
+			Operation:   operation,
+			Subresource: subresource,
+			FieldsType:  "FieldsV1",
+			FieldsV1:    &metav1.FieldsV1{Raw: raw},
+		}
+	}
+
+	newMachine := func() *clusterv1.Machine {
+		return &clusterv1.Machine{
+			ObjectMeta: metav1.ObjectMeta{
+				ManagedFields: []metav1.ManagedFieldsEntry{
+					managedField(tcpManagerName, metav1.ManagedFieldsOperationApply, "", applied),
+					managedField("manager", metav1.ManagedFieldsOperationUpdate, "", patched),
+					managedField("kubectl-patch", metav1.ManagedFieldsOperationUpdate, "", manual),
+					// Not owned by the controller: another manager, or the controller on a subresource.
+					managedField(tcpManagerName, metav1.ManagedFieldsOperationUpdate, "", status),
+					managedField("manager", metav1.ManagedFieldsOperationUpdate, "status", status),
+				},
+			},
+			Spec: clusterv1.MachineSpec{
+				Taints: []clusterv1.MachineTaint{applied, patched, manual, status},
+			},
+		}
+	}
+
+	added := taint("example.com/added", "d", corev1.TaintEffectNoSchedule)
+	changedApplied := taint(applied.Key, "changed", applied.Effect)
+
+	for _, tc := range []struct {
+		name     string
+		desired  []clusterv1.MachineTaint
+		expected []clusterv1.MachineTaint
+		changed  bool
+	}{
+		{
+			name:     "in sync",
+			desired:  []clusterv1.MachineTaint{applied, patched},
+			expected: []clusterv1.MachineTaint{applied, patched, manual, status},
+		},
+		{
+			name:     "managed taints removed",
+			expected: []clusterv1.MachineTaint{manual, status},
+			changed:  true,
+		},
+		{
+			name:     "taint changed and added",
+			desired:  []clusterv1.MachineTaint{added, changedApplied},
+			expected: []clusterv1.MachineTaint{changedApplied, manual, status, added},
+			changed:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			machine := newMachine()
+
+			changed, err := syncTaints(machine, tc.desired, "manager")
+			if err != nil {
+				t.Fatalf("syncTaints failed: %v", err)
+			}
+
+			if changed != tc.changed || !apiequality.Semantic.DeepEqual(machine.Spec.Taints, tc.expected) {
+				t.Fatalf("expected taints %v (changed %v), got %v (changed %v)", tc.expected, tc.changed, machine.Spec.Taints, changed)
+			}
+		})
 	}
 }
