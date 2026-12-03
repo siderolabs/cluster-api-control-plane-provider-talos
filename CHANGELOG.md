@@ -1,3 +1,117 @@
+## [CAPI Control Plane Provider Talos 0.6.0-rc.0](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/releases/tag/v0.6.0-rc.0) (2026-12-03)
+
+Welcome to the v0.6.0-rc.0 release of CAPI Control Plane Provider Talos!
+
+
+
+Please try out the release binaries and report any issues at
+https://github.com/talos-systems/cluster-api-control-plane-provider-talos/issues.
+
+### Failure Domain Spreading
+
+Control plane machines now stay spread across failure domains during a rollout, not only when
+the cluster is first created. A new machine goes to the domain holding the fewest up-to-date
+machines, ties are broken by the fewest machines overall, and scaling down removes a machine
+from the domain holding the most, so a rolling update no longer drains a domain.
+
+The failure domain chosen for each machine is logged along with the domains that were eligible.
+
+
+### CAPI updates for v1beta2
+
+Core CAPI contract updated to v1beta2.
+
+
+### Contributors
+
+* Pip Oomen
+* Andrey Smirnov
+* SNCF - Matthieu STROHL
+* Enrique Hernández Bello
+* Matthieu S
+* renovate[bot]
+
+### Changes
+<details><summary>23 commits</summary>
+<p>
+
+* [`29b3f99`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/29b3f993b3ee0ef4c691edaab2c22790719da9ce) chore: update dependencies
+* [`40b13b5`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/40b13b5466e623765bc71a10e0d3bf2c3b974d24) fix: match etcd members to machines by their member ID
+* [`aaa14ec`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/aaa14ec83cc3acb36e1d93a4e62a61c437142eb2) feat: support the machine template taints of the v1beta2 contract
+* [`66636c6`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/66636c647ba73c96d727ef994df675cea355a3c1) fix: propagate the machine template metadata to the cloned objects
+* [`7343165`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/73431657520ead8464bbb6edbfc7dfbd470a9bf6) fix: propagate the deletion timeouts to control plane Machines being deleted
+* [`74a957f`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/74a957f0fe1bc4d19e4a95fcd076c11bfefbacee) chore: update dependencies and pin the e2e CAPI version from go.mod
+* [`4539468`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/453946870eea504b7ee77f3b2e6121c53a846086) fix: skip link-local addresses as Talos API endpoints
+* [`fac8a99`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/fac8a99c026148c74b2cf24dbed9ec12a05c00fd) fix: keep reconciling the control plane without its infrastructure template
+* [`f714060`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/f7140607364245b21016df538f07e75a05f50050) fix: report every infrastructure template resolution failure
+* [`8e85c41`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/8e85c41abaa311de842b0969cf89256743488e03) fix: delete the cloned objects of a Machine that could not be created
+* [`e1a6d11`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/e1a6d111d069eba26bdab6f49fef6f78d8a93445) fix: back off on a missing infrastructure template before booting
+* [`4a863d3`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/4a863d3619834af96f186748ea9cb7ba504201c0) fix: do not add the finalizer to a deleting TalosControlPlane
+* [`b2abafc`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/b2abafc3fd6a56533f3145a060db600640e156af) fix: label the cloned objects of a control plane Machine like the Machine
+* [`211cc9d`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/211cc9db2fb8fce496861a2025ca31e3b4aa3446) fix: remove the fields dropped from the machine template from Machines
+* [`a1d1587`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/a1d1587c73852b8b630d7ecc967446c00b8f7cd3) feat: ship the v1beta1 CRDs, webhooks and ClusterClass samples
+* [`dd9d1a7`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/dd9d1a74024970a759acaeb89224c65c7ab4b196) feat: add ClusterClass support with a v1beta1 TalosControlPlane hub
+* [`8d3a83a`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/8d3a83a84c125c2624f3c3cb411f3ea29e8d733a) chore: update dependencies
+* [`409b531`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/409b5318e7c4a7618499bef79f1abec617cc5a6f) fix: pick the failure domain with most machines when scaling down
+* [`a7743cb`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/a7743cb2c0ff90942cc0b9b8c60fdb9a7e7065bf) release(v0.6.0-alpha.0): prepare release
+* [`25d0027`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/25d0027986d3d914aca09bf0fbebb77baeea7e16) feat: upgrade to CAPI v1.14 and implement the v1beta2 contract
+* [`8144d35`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/8144d3592d668da974534807b09d8367895cc8ef) feat: remediate control plane machines flagged by a MachineHealthCheck
+* [`04b8d99`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/04b8d990a50489a5398a0c4e955547147f9de4f6) fix: tighten the etcd membership check
+* [`ef5bd86`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/ef5bd86da62fb6ceec3e019a70ed8d7111b9a633) fix: skip remediating machines in etcd health check
+</p>
+</details>
+
+### Changes since v0.6.0-alpha.0
+<details><summary>18 commits</summary>
+<p>
+
+* [`29b3f99`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/29b3f993b3ee0ef4c691edaab2c22790719da9ce) chore: update dependencies
+* [`40b13b5`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/40b13b5466e623765bc71a10e0d3bf2c3b974d24) fix: match etcd members to machines by their member ID
+* [`aaa14ec`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/aaa14ec83cc3acb36e1d93a4e62a61c437142eb2) feat: support the machine template taints of the v1beta2 contract
+* [`66636c6`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/66636c647ba73c96d727ef994df675cea355a3c1) fix: propagate the machine template metadata to the cloned objects
+* [`7343165`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/73431657520ead8464bbb6edbfc7dfbd470a9bf6) fix: propagate the deletion timeouts to control plane Machines being deleted
+* [`74a957f`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/74a957f0fe1bc4d19e4a95fcd076c11bfefbacee) chore: update dependencies and pin the e2e CAPI version from go.mod
+* [`4539468`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/453946870eea504b7ee77f3b2e6121c53a846086) fix: skip link-local addresses as Talos API endpoints
+* [`fac8a99`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/fac8a99c026148c74b2cf24dbed9ec12a05c00fd) fix: keep reconciling the control plane without its infrastructure template
+* [`f714060`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/f7140607364245b21016df538f07e75a05f50050) fix: report every infrastructure template resolution failure
+* [`8e85c41`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/8e85c41abaa311de842b0969cf89256743488e03) fix: delete the cloned objects of a Machine that could not be created
+* [`e1a6d11`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/e1a6d111d069eba26bdab6f49fef6f78d8a93445) fix: back off on a missing infrastructure template before booting
+* [`4a863d3`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/4a863d3619834af96f186748ea9cb7ba504201c0) fix: do not add the finalizer to a deleting TalosControlPlane
+* [`b2abafc`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/b2abafc3fd6a56533f3145a060db600640e156af) fix: label the cloned objects of a control plane Machine like the Machine
+* [`211cc9d`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/211cc9db2fb8fce496861a2025ca31e3b4aa3446) fix: remove the fields dropped from the machine template from Machines
+* [`a1d1587`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/a1d1587c73852b8b630d7ecc967446c00b8f7cd3) feat: ship the v1beta1 CRDs, webhooks and ClusterClass samples
+* [`dd9d1a7`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/dd9d1a74024970a759acaeb89224c65c7ab4b196) feat: add ClusterClass support with a v1beta1 TalosControlPlane hub
+* [`8d3a83a`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/8d3a83a84c125c2624f3c3cb411f3ea29e8d733a) chore: update dependencies
+* [`409b531`](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/commit/409b5318e7c4a7618499bef79f1abec617cc5a6f) fix: pick the failure domain with most machines when scaling down
+</p>
+</details>
+
+### Dependency Changes
+
+* **github.com/google/go-cmp**                                    v0.7.0 **_new_**
+* **github.com/onsi/gomega**                                      v1.38.2 -> v1.44.0
+* **github.com/siderolabs/cluster-api-bootstrap-provider-talos**  v0.6.13 -> v0.7.0-rc.0
+* **github.com/siderolabs/crypto**                                v0.6.5 -> v0.6.6
+* **github.com/siderolabs/talos/pkg/machinery**                   v1.14.1 -> v1.14.7
+* **github.com/spf13/pflag**                                      v1.0.10 -> v1.1.0
+* **github.com/spf13/viper**                                      v1.21.0 **_new_**
+* **golang.org/x/sync**                                           v0.22.0 -> v0.25.0
+* **google.golang.org/grpc**                                      v1.83.2 -> v1.85.0
+* **k8s.io/api**                                                  v0.32.3 -> v0.37.3
+* **k8s.io/apiextensions-apiserver**                              v0.32.3 -> v0.37.3
+* **k8s.io/apimachinery**                                         v0.32.3 -> v0.37.3
+* **k8s.io/client-go**                                            v0.32.3 -> v0.37.3
+* **k8s.io/component-base**                                       v0.32.3 -> v0.37.3
+* **k8s.io/klog/v2**                                              v2.130.1 -> v2.140.0
+* **k8s.io/utils**                                                bc988d571ff4 -> ca04ba58ecab
+* **sigs.k8s.io/cluster-api**                                     v1.10.9 -> v1.14.4
+* **sigs.k8s.io/cluster-api/api**                                 v1.14.4 **_new_**
+* **sigs.k8s.io/controller-runtime**                              v0.20.4 -> v0.25.3
+* **sigs.k8s.io/randfill**                                        v1.0.0 **_new_**
+* **sigs.k8s.io/yaml**                                            v1.6.0 **_new_**
+
+Previous release can be found at [v0.5.14](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/releases/tag/v0.5.14)
+
 ## [CAPI Control Plane Provider Talos 0.6.0-alpha.0](https://github.com/talos-systems/cluster-api-control-plane-provider-talos/releases/tag/v0.6.0-alpha.0) (2026-10-29)
 
 Welcome to the v0.6.0-alpha.0 release of CAPI Control Plane Provider Talos!
