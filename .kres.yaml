@@ -61,6 +61,9 @@ spec:
           environment:
             REGISTRY: registry.dev.siderolabs.io
             GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        - name: integration-test-cleanup
+          conditions:
+            - always
     - name: push
       buildxOptions:
         enabled: true

@@ -141,6 +141,12 @@ integration-test-build:
 integration-test: integration-test-build
 	@REGISTRY_AND_USERNAME=$(REGISTRY_AND_USERNAME) TAG=$(TAG) NAME=$(NAME) bash hack/test/e2e-aws.sh
 
+.PHONY: integration-test-cleanup
+integration-test-cleanup: ## Tears down the clusters left behind by an interrupted integration-test
+	@# canceling a CI step only signals its top-level shell, so the e2e run itself may still be going
+	@pkill -KILL -f '^bash hack/test/e2e-aws\.sh|^\./_out/integration\.test' || true
+	@bash hack/test/e2e-aws-cleanup.sh
+
 .PHONY: unit-tests
 unit-tests:  ## Performs unit tests
 	@$(MAKE) local-$@ DEST=$(ARTIFACTS)

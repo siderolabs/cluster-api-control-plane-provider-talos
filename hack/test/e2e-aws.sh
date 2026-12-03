@@ -2,6 +2,7 @@
 
 set -eou pipefail
 
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TMP="/tmp/cacppt-e2e"
 mkdir -p "${TMP}"
 
@@ -50,62 +51,45 @@ export BOOTSTRAP_PROVIDER="${BOOTSTRAP_PROVIDER:-talos:${CABPT_VERSION}}"
 # 0.6 release series of config/metadata/metadata.yaml (v1beta2 contract)
 CACPPT_STAGED_VERSION="v0.6.0"
 export CONTROL_PLANE_PROVIDER="talos:${CACPPT_STAGED_VERSION}"
-# bounded wait for the workload Cluster deletion on failure, so that CAPA can deprovision AWS resources
-CLUSTER_DELETE_TIMEOUT="${CLUSTER_DELETE_TIMEOUT:-15m}"
-# bound the e2e suite, so that a hang still leaves time for the cleanup above within the CI job timeout
-# (timeoutMinutes in .kres.yaml): the suite timeout plus CLUSTER_DELETE_TIMEOUT must fit in it after the build
+# bound the e2e suite, so that a hang still leaves time for the cleanup within the CI job timeout (timeoutMinutes
+# in .kres.yaml): the suite timeout plus CLUSTER_DELETE_TIMEOUT (e2e-aws-cleanup.sh) must fit in it after the build
 E2E_TEST_TIMEOUT="${E2E_TEST_TIMEOUT:-60m}"
 
-CREATED_CLUSTER=""
 TALOSCTL_PATH="${TMP}/talosctl"
 TALOSCTL="${TALOSCTL_PATH} --talosconfig=${TMP}/talosconfig"
 KUSTOMIZE="${TMP}/kustomize"
-TEARDOWN_CLUSTER=${TEARDOWN_CLUSTER:-true}
 KUBECTL="${TMP}/kubectl"
 
 curl -Lo ${KUBECTL} "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/${PLATFORM}/amd64/kubectl"
 chmod +x ${KUBECTL}
 
 cleanup() {
-  if [ "$1" != "0" ]; then
-    # gather container logs
-    if [[ ! -z ${KUBECONFIG} ]]; then
-      ${KUBECTL} get pods -A -o wide || true
-      ${KUBECTL} get namespaces -o wide || true
-      ${KUBECTL} get events -A --sort-by=.lastTimestamp || true
+  # an interrupted run won't live long enough to tear down; leave it to e2e-aws-cleanup.sh.
+  if [ "${SIGNALED}" = true ]; then
+    echo "interrupted, run 'make integration-test-cleanup' to tear down the clusters"
 
-      ${KUBECTL} logs -n capa-system deployment/capa-controller-manager manager || true
-      ${KUBECTL} logs -n cacppt-system deployment/cacppt-controller-manager || true
-      ${KUBECTL} logs -n capi-system deployment/capi-controller-manager || true
-      ${KUBECTL} get cluster,taloscontrolplane,machine -A -o yaml || true
-
-      # delete the workload clusters and give CAPA a bounded amount of time to deprovision
-      # the AWS resources before the management cluster is destroyed below; the logs above
-      # have already been captured, so a stuck teardown can't hide them.
-      ${KUBECTL} delete cluster --all --all-namespaces --wait=false || true
-      if [[ -n "$(${KUBECTL} get cluster --all-namespaces -o name 2>/dev/null)" ]] && \
-        ! ${KUBECTL} wait --for=delete cluster --all --all-namespaces --timeout=${CLUSTER_DELETE_TIMEOUT}; then
-        echo "workload cluster deletion did not finish within ${CLUSTER_DELETE_TIMEOUT}, AWS resources may be leaked"
-        ${KUBECTL} get cluster,awscluster,awsmachine -A -o wide || true
-        ${KUBECTL} logs -n capa-system deployment/capa-controller-manager manager --since=${CLUSTER_DELETE_TIMEOUT} || true
-      fi
-    fi
+    return
   fi
 
-  # delete deployed cluster
-  if [[ ! -z ${CREATED_CLUSTER} ]] && [ "${TEARDOWN_CLUSTER}" = true ]; then
-    echo "destroying deployed cluster"
-    rm -rf ~/.talos/clusters/${CREATED_CLUSTER}
-    ${TALOSCTL_PATH} cluster destroy --name=${CREATED_CLUSTER} || true
+  # gather container logs
+  if [ "$1" != "0" ] && [[ ! -z ${KUBECONFIG} ]]; then
+    ${KUBECTL} get pods -A -o wide || true
+    ${KUBECTL} get namespaces -o wide || true
+    ${KUBECTL} get events -A --sort-by=.lastTimestamp || true
+
+    ${KUBECTL} logs -n capa-system deployment/capa-controller-manager manager || true
+    ${KUBECTL} logs -n cacppt-system deployment/cacppt-controller-manager || true
+    ${KUBECTL} logs -n capi-system deployment/capi-controller-manager || true
+    ${KUBECTL} get cluster,taloscontrolplane,machine -A -o yaml || true
   fi
 
-  if [ "${TEARDOWN_CLUSTER}" = true ]; then
-    rm -rf ${TMP}
-  fi
-  trap - EXIT
+  TMP=${TMP} bash ${SCRIPT_DIR}/e2e-aws-cleanup.sh
 }
 
-trap 'cleanup $?' INT TERM EXIT
+SIGNALED=false
+trap 'SIGNALED=true; exit 130' INT
+trap 'SIGNALED=true; exit 143' TERM
+trap 'cleanup $?' EXIT
 
 function build_registry_mirrors {
   if [[ "${CI:-false}" == "true" ]]; then
@@ -146,6 +130,7 @@ function cluster {
 
   if [[ ! -f "${TMP}/kubeconfig" ]]; then
     echo "creating cluster ${CREATED_CLUSTER}"
+    echo "${CREATED_CLUSTER}" >${TMP}/cluster-name
     TAG="${TALOS_VERSION}" ${TALOSCTL_PATH} cluster create docker \
         --name=${CREATED_CLUSTER} \
         --talosconfig-destination=${TMP}/talosconfig \
