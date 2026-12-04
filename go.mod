@@ -1,6 +1,6 @@
 module github.com/siderolabs/cluster-api-control-plane-provider-talos
 
-go 1.26.5
+go 1.27.0
 
 require (
 	github.com/coreos/go-semver v0.3.1
@@ -11,7 +11,7 @@ require (
 	github.com/onsi/gomega v1.44.0
 	github.com/pkg/errors v0.9.1
 	github.com/siderolabs/cluster-api-bootstrap-provider-talos v0.7.0-rc.0
-	github.com/siderolabs/crypto v0.6.6
+	github.com/siderolabs/crypto v0.7.0
 	github.com/siderolabs/gen v0.8.8
 	github.com/siderolabs/go-retry v0.3.3
 	github.com/siderolabs/talos/pkg/machinery v1.14.7
@@ -28,7 +28,7 @@ require (
 	k8s.io/client-go v0.37.3
 	k8s.io/component-base v0.37.3
 	k8s.io/klog/v2 v2.140.0
-	k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab
+	k8s.io/utils v0.0.0-20261203222508-229abab9d2c4
 	sigs.k8s.io/cluster-api v1.14.4
 	sigs.k8s.io/cluster-api/api v1.14.4
 	sigs.k8s.io/controller-runtime v0.25.3
@@ -136,7 +136,7 @@ require (
 	go.uber.org/zap v1.28.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	go.yaml.in/yaml/v4 v4.0.0-rc.8 // indirect
+	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/exp v0.0.0-20260709172345-9ea1abe57597 // indirect
 	golang.org/x/net v0.62.0 // indirect
