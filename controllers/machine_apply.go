@@ -22,7 +22,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	"sigs.k8s.io/cluster-api/feature"
+	"sigs.k8s.io/cluster-api/pkg/features"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
@@ -46,7 +46,7 @@ const (
 // the reconcile of the TalosControlPlane at its first Machine. This also covers taints stored while the gate was
 // enabled: they are dropped from the Machines by the apply.
 func desiredMachineTaints(tcp *controlplanev1.TalosControlPlane) []clusterv1.MachineTaint {
-	if !feature.Gates.Enabled(feature.MachineTaintPropagation) {
+	if !features.Gates.Enabled(features.MachineTaintPropagation) {
 		return nil
 	}
 

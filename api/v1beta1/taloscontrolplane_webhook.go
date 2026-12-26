@@ -17,7 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	"sigs.k8s.io/cluster-api/feature"
+	"sigs.k8s.io/cluster-api/pkg/features"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
@@ -150,7 +150,7 @@ var machineTemplateTaintsPath = field.NewPath("spec", "machineTemplate", "spec",
 // validateMachineTaintsFeatureGate forbids the taints of the machine template unless the MachineTaintPropagation
 // feature gate is enabled, like KubeadmControlPlane does.
 func validateMachineTaintsFeatureGate(taints []clusterv1.MachineTaint, fldPath *field.Path) field.ErrorList {
-	if feature.Gates.Enabled(feature.MachineTaintPropagation) || len(taints) == 0 {
+	if features.Gates.Enabled(features.MachineTaintPropagation) || len(taints) == 0 {
 		return nil
 	}
 
@@ -161,7 +161,7 @@ func validateMachineTaintsFeatureGate(taints []clusterv1.MachineTaint, fldPath *
 // not use the keys reserved for Cluster API, the node lifecycle and the cloud provider. The feature gate is checked
 // separately, see validateMachineTaintsFeatureGate.
 //
-// It is a copy of ValidateMachineTaints of sigs.k8s.io/cluster-api v1.14.4 internal/util/taints, which can't be
+// It is a copy of ValidateMachineTaints of sigs.k8s.io/cluster-api v1.15.1 internal/util/taints, which can't be
 // imported: compare it with that function, and TestValidateMachineTaints with its tests, on every CAPI bump.
 func validateMachineTaints(taints []clusterv1.MachineTaint, fldPath *field.Path) field.ErrorList {
 	var allErrs field.ErrorList

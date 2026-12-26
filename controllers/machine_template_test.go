@@ -25,7 +25,7 @@ import (
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	"sigs.k8s.io/cluster-api/feature"
+	"sigs.k8s.io/cluster-api/pkg/features"
 	"sigs.k8s.io/cluster-api/util/labels/format"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -849,7 +849,7 @@ func TestReconcileMachineTemplateStatePropagatesTaints(t *testing.T) {
 		Propagation: clusterv1.MachineTaintPropagationAlways,
 	}
 
-	featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, true)
+	featuregatetesting.SetFeatureGateDuringTest(t, features.Gates, features.MachineTaintPropagation, true)
 
 	tcp.Spec.MachineTemplate.Spec.Taints = []clusterv1.MachineTaint{dedicated}
 
@@ -877,7 +877,7 @@ func TestReconcileMachineTemplateStatePropagatesTaints(t *testing.T) {
 	}
 
 	// Taints stored while the feature gate was enabled are dropped from the Machines once it is disabled.
-	featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, false)
+	featuregatetesting.SetFeatureGateDuringTest(t, features.Gates, features.MachineTaintPropagation, false)
 
 	if taints := sync(); len(taints) != 0 {
 		t.Fatalf("expected no taints to be applied with the feature gate disabled, got %v", taints)
@@ -949,7 +949,7 @@ func TestSyncDeletingMachinesSyncsTaints(t *testing.T) {
 		Propagation: clusterv1.MachineTaintPropagationAlways,
 	}
 
-	featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, true)
+	featuregatetesting.SetFeatureGateDuringTest(t, features.Gates, features.MachineTaintPropagation, true)
 
 	// The taint applied by reconcileMachineTemplateState before the Machine was deleted.
 	applied := &unstructured.Unstructured{Object: map[string]any{

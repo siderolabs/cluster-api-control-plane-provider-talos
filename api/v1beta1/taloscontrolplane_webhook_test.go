@@ -16,7 +16,7 @@ import (
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	"sigs.k8s.io/cluster-api/feature"
+	"sigs.k8s.io/cluster-api/pkg/features"
 	"sigs.k8s.io/yaml"
 )
 
@@ -558,7 +558,7 @@ func TestValidateMachineTaints(t *testing.T) {
 	}
 
 	t.Run("feature gate disabled", func(t *testing.T) {
-		featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, false)
+		featuregatetesting.SetFeatureGateDuringTest(t, features.Gates, features.MachineTaintPropagation, false)
 
 		for _, err := range validate(nil) {
 			if err != nil {
@@ -574,7 +574,7 @@ func TestValidateMachineTaints(t *testing.T) {
 	})
 
 	t.Run("feature gate enabled", func(t *testing.T) {
-		featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, true)
+		featuregatetesting.SetFeatureGateDuringTest(t, features.Gates, features.MachineTaintPropagation, true)
 
 		for _, err := range validate([]clusterv1.MachineTaint{taint}) {
 			if err != nil {
@@ -618,7 +618,7 @@ func TestValidateMachineTaints(t *testing.T) {
 //
 // It is not parallel, as it sets the feature gate.
 func TestTalosControlPlaneValidateUpdateChecksTaintsFeatureGateOnChange(t *testing.T) {
-	featuregatetesting.SetFeatureGateDuringTest(t, feature.Gates, feature.MachineTaintPropagation, false)
+	featuregatetesting.SetFeatureGateDuringTest(t, features.Gates, features.MachineTaintPropagation, false)
 
 	taint := clusterv1.MachineTaint{
 		Key:         "example.siderolabs.dev/dedicated",

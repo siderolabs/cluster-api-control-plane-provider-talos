@@ -23,10 +23,10 @@ TAG="${TAG:-$(git describe --tag --always --dirty)}"
 REGION="us-east-1"
 BUCKET="talos-ci-e2e"
 PLATFORM=$(uname -s | tr "[:upper:]" "[:lower:]")
-TALOS_VERSION="${TALOS_DEFAULT:-v1.14.0}" # NOTE: this is Talos version for the test environment, not Talos version for CAPI templates (see internal/integration/capi)
-K8S_VERSION="${K8S_VERSION:-v1.35.8}"
+TALOS_VERSION="${TALOS_DEFAULT:-v1.15.0}" # NOTE: this is Talos version for the test environment, not Talos version for CAPI templates (see internal/integration/capi)
+K8S_VERSION="${K8S_VERSION:-v1.36.0}"
 export WORKLOAD_KUBERNETES_VERSION="${WORKLOAD_KUBERNETES_VERSION:-${K8S_VERSION}}"
-export UPGRADE_K8S_VERSION="${UPGRADE_K8S_VERSION:-v1.36.4}"
+export UPGRADE_K8S_VERSION="${UPGRADE_K8S_VERSION:-v1.37.4}"
 KUBECONFIG=
 AMI=${AWS_AMI:-$(curl -sL https://github.com/talos-systems/talos/releases/download/${TALOS_VERSION}/cloud-images.json | \
     jq -r --arg REGION "${REGION}" '.[] | select(.region == $REGION) | select (.arch == "amd64") | .id')}
